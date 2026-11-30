@@ -17,6 +17,9 @@
  *   0x13 RST         [0|1]               -> [0]
  *   0x14 RESET_PULSE 无载荷              -> [0]
  *   0x15 SET_SPEED   u32 LE Hz           -> [0|1]
+ *   0x16 SCAN       无载荷              -> [lv_up(3),lv_dn(3),lv_up(7),lv_dn(7),
+ *                                            lv_up(10),lv_dn(10)]
+ *                                          每脚先拉上读、再拉下读，看完自动恢复
  */
 #include <stdbool.h>
 #include <stdint.h>
@@ -147,6 +150,36 @@ static void serial_init(void)
     usb_serial_jtag_driver_install(&cfg);
 }
 
+/* 把 CS/RST 恢复成输出、BUSY 恢复成不带上下拉的输入 */
+static void restore_gpio(void)
+{
+    gpio_config_t o = { 0 };
+    o.mode = GPIO_MODE_OUTPUT;
+    o.pin_bit_mask = (1ULL << PIN_CS) | (1ULL << PIN_RST);
+    gpio_config(&o);
+    gpio_set_level(PIN_CS, 1);
+    gpio_set_level(PIN_RST, 1);
+
+    gpio_config_t i = { 0 };
+    i.mode = GPIO_MODE_INPUT;
+    i.pin_bit_mask = (1ULL << PIN_BUSY);
+    gpio_config(&i);
+}
+
+/* 用指定上下拉读一次引脚电平 */
+static uint8_t read_pull(int pin, int pull /*0=无 1=上拉 2=下拉*/)
+{
+    gpio_config_t c = { 0 };
+    c.mode = GPIO_MODE_INPUT;
+    c.pin_bit_mask = (1ULL << pin);
+    c.pull_up_en = (pull == 1) ? GPIO_PULLUP_ENABLE : GPIO_PULLUP_DISABLE;
+    c.pull_down_en = (pull == 2) ? GPIO_PULLDOWN_ENABLE : GPIO_PULLDOWN_DISABLE;
+    gpio_config(&c);
+    delay_us(3000);
+    uint8_t v = (uint8_t)gpio_get_level(pin);
+    return v;
+}
+
 void app_main(void)
 {
     hw_init();
@@ -230,6 +263,16 @@ void app_main(void)
             if (e == ESP_OK) s_speed = hz;
             out[0] = (e == ESP_OK) ? 0 : 1;
             reply(cmd, out, 1);
+            break;
+        }
+        case 0x16: {                    /* SCAN: RST / CS / BUSY 上下拉对比 */
+            const int pins[3] = { PIN_RST, PIN_CS, PIN_BUSY };
+            for (int k = 0; k < 3; k++) {
+                out[k * 2]     = read_pull(pins[k], 1);
+                out[k * 2 + 1] = read_pull(pins[k], 2);
+            }
+            restore_gpio();
+            reply(cmd, out, 6);
             break;
         }
         default:
