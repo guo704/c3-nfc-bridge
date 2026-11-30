@@ -45,7 +45,7 @@
 
 #define MAGIC       0xA5
 #define FW_VER_HI   1
-#define FW_VER_LO   0
+#define FW_VER_LO   2
 #define MAXPAYLOAD  250
 
 static spi_device_handle_t s_spi;
@@ -188,6 +188,7 @@ void app_main(void)
 
     uint8_t buf[MAXPAYLOAD];
     uint8_t out[MAXPAYLOAD + 1];
+    static uint8_t txbuf[MAXPAYLOAD];
 
     for (;;) {
         uint8_t b = 0;
@@ -220,11 +221,20 @@ void app_main(void)
             reply(cmd, out, 1);
             break;
         }
-        case 0x11: {                    /* XFER_R: len = 字节数 */
+        case 0x11: {                    /* XFER_R: len = 字节数（收发分离缓冲） */
+            memcpy(txbuf, buf, len);
             memset(out, 0xFF, sizeof(out));
-            int st = spi_frame(out + 1, out + 1, len);
+            int st = spi_frame(txbuf, out + 1, len);
             out[0] = (uint8_t)st;
             reply(cmd, out, (size_t)len + 1);
+            break;
+        }
+        case 0x19: {                    /* CLOCK_IDLE: CS 低时送 len 个 0x00, 看 MISO 空闲电平 */
+            memset(out, 0xFF, sizeof(out));
+            memset(txbuf, 0x00, (len > 0 && len <= 16) ? len : 8);
+            int st = spi_frame(txbuf, out + 1, (len > 0 && len <= 16) ? len : 8);
+            out[0] = (uint8_t)st;
+            reply(cmd, out, ((len > 0 && len <= 16) ? len : 8) + 1);
             break;
         }
         case 0x12: {                    /* DELAY ms */
