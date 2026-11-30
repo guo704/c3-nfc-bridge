@@ -1,0 +1,57 @@
+name: build-c3-bridge
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container: espressif/idf:release-v5.3
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: idf build
+        run: |
+          . $IDF_PATH/export.sh
+          idf.py set-target esp32c3
+          idf.py build
+          idf.py merge-bin
+          ls -l build/merged-binary.bin
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fw
+          path: build/merged-binary.bin
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: fw
+
+      - name: publish to fw-latest
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -e
+          REPO="${GITHUB_REPOSITORY}"
+          API="https://api.github.com/repos/${REPO}"
+          RID=$(curl -s -H "Authorization: Bearer ${GH_TOKEN}" "${API}/releases/tags/fw-latest" \
+                | python3 -c "import sys,json;print(json.load(sys.stdin).get('id',''))" || true)
+          if [ -n "${RID}" ] && [ "${RID}" != "None" ]; then
+            curl -s -X DELETE -H "Authorization: Bearer ${GH_TOKEN}" "${API}/releases/${RID}" || true
+          fi
+          curl -s -X DELETE -H "Authorization: Bearer ${GH_TOKEN}" "${API}/git/refs/tags/fw-latest" || true
+          UP=$(curl -s -X POST -H "Authorization: Bearer ${GH_TOKEN}" -H "Content-Type: application/json" \
+               -d '{"tag_name":"fw-latest","name":"fw-latest","draft":false,"prerelease":false}' \
+               "${API}/releases" | python3 -c "import sys,json;print(json.load(sys.stdin)['upload_url'].split('{')[0])")
+          echo "upload_url=${UP}"
+          curl -s -X POST -H "Authorization: Bearer ${GH_TOKEN}" \
+               -H "Content-Type: application/octet-stream" \
+               --data-binary @merged-binary.bin \
+               "${UP}?name=merged-binary.bin&label=merged-binary.bin" > /dev/null
+          echo done
