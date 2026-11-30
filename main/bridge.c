@@ -31,6 +31,7 @@
 #include "esp_err.h"
 #include "esp_rom_sys.h"
 #include "esp_timer.h"
+#include "esp_system.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
@@ -273,6 +274,26 @@ void app_main(void)
             }
             restore_gpio();
             reply(cmd, out, 6);
+            break;
+        }
+        case 0x17: {                    /* PINPROBE: payload=脚号列表 -> 每脚回 up,dn */
+            int n = len;
+            if (n > 32) n = 32;
+            for (int k = 0; k < n; k++) {
+                int p = buf[k];
+                if (p > 21) { out[k * 2] = 0xFF; out[k * 2 + 1] = 0xFF; continue; }
+                out[k * 2]     = read_pull(p, 1);
+                out[k * 2 + 1] = read_pull(p, 2);
+            }
+            restore_gpio();
+            reply(cmd, out, n * 2);
+            break;
+        }
+        case 0x18: {                    /* REBOOT: 回一帧后软复位 */
+            out[0] = 0;
+            reply(cmd, out, 1);
+            vTaskDelay(pdMS_TO_TICKS(50));
+            esp_restart();
             break;
         }
         default:
